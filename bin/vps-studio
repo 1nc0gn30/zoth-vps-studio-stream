@@ -1,0 +1,144 @@
+#!/usr/bin/env node
+/**
+ * vps-studio — CLI controller for Zoth Sovereign VPS Broadcast Studio v9.1
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+const BASE = (process.env.VPS_STUDIO_URL || 'http://127.0.0.1:8799').replace(/\/$/, '');
+const TAILNET_URL = 'https://zothos.tailb0828c.ts.net:8799/studio';
+
+function usage() {
+  console.log(`vps-studio — Zoth Sovereign VPS Broadcast Studio CLI (v9.1)
+
+Usage:
+  vps-studio status [--json]
+  vps-studio url
+  vps-studio scene <auto|bridge|empire|forge|topology|velocity|ecosystem> [cycleSec]
+  vps-studio macro <ship_spotlight|pbr_showcase|empire_green|velocity_pulse|return_auto>
+  vps-studio alert "<headline>" "[detail]" [gold|cyan|em|crimson] [durationSec]
+  vps-studio alert-clear
+  vps-studio say <1nc0gn30|ghostbyte> "<message>"
+  vps-studio skip
+  vps-studio pbr <slug|auto>
+  vps-studio ticker "<bulletin|clear>"
+  vps-studio logs
+  vps-studio reload
+  vps-studio snap [output.png]
+
+Environment:
+  VPS_STUDIO_URL  Base URL (default: http://127.0.0.1:8799)`);
+}
+
+async function getJson(p) {
+  const res = await fetch(`${BASE}${p}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+async function postJson(p, body) {
+  const res = await fetch(`${BASE}${p}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+const args = process.argv.slice(2);
+const cmd = args[0];
+
+if (!cmd || cmd === '-h' || cmd === '--help' || cmd === 'help') {
+  usage();
+  process.exit(0);
+}
+
+try {
+  if (cmd === 'url') {
+    console.log(`Studio Director (Tailnet HTTPS): ${TAILNET_URL}`);
+    console.log(`Studio Director (Local Loopback): ${BASE}/studio`);
+    console.log(`Broadcast HUD (1280x720):         ${BASE}/`);
+  } else if (cmd === 'status' || cmd === '--json') {
+    const asJson = cmd === '--json' || args.includes('--json');
+    const [h, t, a] = await Promise.all([getJson('/health'), getJson('/api/telemetry'), getJson('/api/audio')]);
+    const summary = {
+      ok: h.ok,
+      version: h.version,
+      pipeline: h.pipeline,
+      sseClients: h.sseClients,
+      sceneMode: t.sceneMode,
+      sceneCycleSec: t.sceneCycleSec,
+      pbrPin: t.pbrPin,
+      totalRuns: t.totalRuns,
+      prTotal: t.prTotal,
+      uniquePbrPacks: (t.gpuMaterials || []).length,
+      sitesOk: `${(t.sites || []).filter((s) => s.ok).length}/${(t.sites || []).length}`,
+      nowPlaying: a.track ? `${a.track.title} (${a.track.index}/${a.track.total}, ${a.track.bpm} BPM)` : '--',
+      speaker: a.host?.speaking ? a.host.displayName : 'Standby',
+      urls: { tailnet: TAILNET_URL, local: `${BASE}/studio` },
+    };
+    if (asJson) {
+      console.log(JSON.stringify(summary, null, 2));
+    } else {
+      console.log(`Zoth VPS Broadcast Studio v${summary.version} — ${summary.pipeline.ffmpeg ? 'ON AIR' : 'STANDBY'} (enc ${summary.pipeline.ffmpegEtime})`);
+      console.log(`  Scene:     ${summary.sceneMode.toUpperCase()} (${summary.sceneCycleSec}s cycle) | SSE clients: ${summary.sseClients}`);
+      console.log(`  Audio:     ${summary.nowPlaying} | Mic: ${summary.speaker}`);
+      console.log(`  Fleet:     ${summary.totalRuns} runs | ${summary.prTotal} GitHub PRs | ${summary.uniquePbrPacks} PBR packs | Sites ${summary.sitesOk}`);
+      console.log(`  Studio UI: ${TAILNET_URL}`);
+    }
+  } else if (cmd === 'scene') {
+    const mode = args[1] || 'auto';
+    const cycleSec = args[2] ? Number(args[2]) : undefined;
+    const out = await postJson('/api/control/scene', { mode, ...(cycleSec ? { cycleSec } : {}) });
+    console.log(JSON.stringify(out));
+  } else if (cmd === 'macro') {
+    const macro = args[1];
+    if (!macro) throw new Error('Specify macro: ship_spotlight | pbr_showcase | empire_green | velocity_pulse | return_auto');
+    console.log(JSON.stringify(await postJson('/api/control/macro', { macro })));
+  } else if (cmd === 'alert') {
+    const title = args[1];
+    if (!title) throw new Error('Headline required');
+    const detail = args[2] || '';
+    const style = args[3] || 'gold';
+    const durationSec = Number(args[4] || 25);
+    console.log(JSON.stringify(await postJson('/api/control/alert', { action: 'show', badge: 'BREAKING SHIP', title, detail, style, durationSec })));
+  } else if (cmd === 'alert-clear') {
+    console.log(JSON.stringify(await postJson('/api/control/alert', { action: 'clear' })));
+  } else if (cmd === 'say') {
+    const speaker = args[1];
+    const text = args.slice(2).join(' ').trim();
+    if (!speaker || !text) throw new Error('Usage: vps-studio say <1nc0gn30|ghostbyte> "<message>"');
+    console.log(JSON.stringify(await postJson('/api/control/audio', { action: 'say', speaker, text })));
+  } else if (cmd === 'skip') {
+    console.log(JSON.stringify(await postJson('/api/control/audio', { action: 'skip' })));
+  } else if (cmd === 'pbr') {
+    const slug = !args[1] || args[1] === 'auto' ? null : args[1];
+    console.log(JSON.stringify(await postJson('/api/control/pbr', { slug })));
+  } else if (cmd === 'ticker') {
+    const raw = args.slice(1).join(' ').trim();
+    const text = raw === 'clear' ? '' : raw;
+    console.log(JSON.stringify(await postJson('/api/control/ticker', { text })));
+  } else if (cmd === 'logs') {
+    const d = await getJson('/api/logs');
+    console.log((d.audioLog || []).join('\n'));
+  } else if (cmd === 'reload') {
+    console.log(JSON.stringify(await postJson('/api/control/reload', {})));
+  } else if (cmd === 'snap') {
+    const outPath = path.resolve(args[1] || `/tmp/vps-stream-snap-${Date.now()}.png`);
+    const res = await fetch(`${BASE}/api/snapshot.png`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    fs.writeFileSync(outPath, buf);
+    console.log(`SNAPSHOT_SAVED=${outPath} (${buf.length} bytes)`);
+  } else {
+    console.error(`Unknown command: ${cmd}`);
+    usage();
+    process.exit(1);
+  }
+} catch (err) {
+  console.error(`vps-studio error: ${err.message}`);
+  process.exit(1);
+}
