@@ -27,9 +27,12 @@ import {
   PBR_PIN_FILE,
   TICKER_FILE,
   ECOSYSTEM_FILE,
+  PRESETS_FILE,
   SNAPSHOT_FILE,
   VALID_SCENES,
   VALID_ALERT_STYLES,
+  PWA_ICON_SVG,
+  PWA_MANIFEST,
   writeJsonAtomic,
   readJsonSafe,
 } from './lib/config.mjs';
@@ -39,7 +42,9 @@ import {
   getLiveTelemetry,
   getMusicPlaylist,
   getBroadcastLogs,
+  getChyronPresets,
 } from './lib/telemetry.mjs';
+import { createRundownController } from './lib/rundown.mjs';
 import { HUD_HTML } from './lib/hud-html.mjs';
 import { STUDIO_HTML } from './lib/studio-html.mjs';
 
@@ -100,12 +105,19 @@ function sendJson(res, status, obj) {
 }
 
 export function createStudioServer() {
+  const rundown = createRundownController(broadcastEvent);
+
   return http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${HOST}:${PORT}`);
 
-    if (url.pathname === '/favicon.ico') {
-      res.writeHead(204);
-      return res.end();
+    if (url.pathname === '/favicon.ico' || url.pathname === '/icon.svg') {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'public, max-age=86400' });
+      return res.end(PWA_ICON_SVG);
+    }
+
+    if (url.pathname === '/manifest.json') {
+      res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'no-cache' });
+      return res.end(JSON.stringify(PWA_MANIFEST));
     }
 
     if (url.pathname === '/health') {
@@ -115,6 +127,7 @@ export function createStudioServer() {
         port: PORT,
         reloadNonce,
         sseClients: sseClients.size,
+        rundownActive: rundown.getState().active,
         pipeline: getPipelineStatus(),
       });
     }
@@ -142,7 +155,15 @@ export function createStudioServer() {
     }
 
     if (url.pathname === '/api/telemetry') {
-      return sendJson(res, 200, getLiveTelemetry(reloadNonce));
+      return sendJson(res, 200, { ...getLiveTelemetry(reloadNonce), rundown: rundown.getState() });
+    }
+
+    if (url.pathname === '/api/rundown') {
+      return sendJson(res, 200, { ok: true, ...rundown.getState() });
+    }
+
+    if (url.pathname === '/api/presets') {
+      return sendJson(res, 200, { ok: true, presets: getChyronPresets() });
     }
 
     if (url.pathname === '/api/playlist') {
@@ -302,6 +323,59 @@ export function createStudioServer() {
       reloadNonce++;
       broadcastEvent({ type: 'reload', reloadNonce, hudVersion: HUD_VERSION });
       return sendJson(res, 200, { ok: true, reloadNonce, hudVersion: HUD_VERSION });
+    }
+
+    if (url.pathname === '/api/control/rundown' && req.method === 'POST') {
+      try {
+        const body = await readBodyJson(req);
+        const action = String(body.action || 'start').toLowerCase();
+        if (action === 'stop') {
+          return sendJson(res, 200, { ok: true, ...rundown.stop(body.restoreAuto !== false) });
+        }
+        if (action === 'next') {
+          return sendJson(res, 200, { ok: true, ...rundown.next() });
+        }
+        if (action === 'start') {
+          return sendJson(res, 200, { ok: true, ...rundown.start(body) });
+        }
+        return sendJson(res, 400, { ok: false, error: 'Invalid rundown action' });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (url.pathname === '/api/control/presets' && req.method === 'POST') {
+      try {
+        const body = await readBodyJson(req);
+        if (body.reset) {
+          try { if (fs.existsSync(PRESETS_FILE)) fs.unlinkSync(PRESETS_FILE); } catch {}
+          broadcastEvent({ type: 'presets', reset: true });
+          return sendJson(res, 200, { ok: true, presets: getChyronPresets() });
+        }
+        const cur = getChyronPresets().slice();
+        if (body.action === 'delete' && body.id) {
+          const next = cur.filter((p) => p.id !== body.id);
+          writeJsonAtomic(PRESETS_FILE, { presets: next, ts: Date.now() });
+          broadcastEvent({ type: 'presets' });
+          return sendJson(res, 200, { ok: true, presets: next });
+        }
+        const title = String(body.title || '').trim().slice(0, 96);
+        if (!title) return sendJson(res, 400, { ok: false, error: 'Title required' });
+        const item = {
+          id: String(body.id || `preset-${Date.now().toString(36)}`).slice(0, 32),
+          badge: String(body.badge || 'BREAKING SHIP').trim().slice(0, 28),
+          title,
+          detail: String(body.detail || '').trim().slice(0, 120),
+          style: VALID_ALERT_STYLES.includes(body.style) ? body.style : 'gold',
+          durationSec: Math.max(5, Math.min(180, Number(body.durationSec || 25))),
+        };
+        const next = [item, ...cur.filter((p) => p.id !== item.id)].slice(0, 12);
+        writeJsonAtomic(PRESETS_FILE, { presets: next, ts: Date.now() });
+        broadcastEvent({ type: 'presets' });
+        return sendJson(res, 200, { ok: true, preset: item, presets: next });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
     }
 
     if (url.pathname === '/api/control/macro' && req.method === 'POST') {

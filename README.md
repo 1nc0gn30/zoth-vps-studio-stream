@@ -1,10 +1,10 @@
-# Zoth Sovereign VPS Studio Stream GUI (v9.1)
+# Zoth Sovereign VPS Studio Stream GUI (v9.5)
 
-Zero-dependency Node.js 22 + `node:sqlite` broadcast studio engine powering the 24/7 Sovereign VPS livestream (`1280×720@30fps` via `Xvfb :99` + headless Chromium kiosk + `audio-engine.py` + `ffmpeg` RTMP) and the responsive **Studio Broadcast Director** web console (`/studio`).
+Zero-dependency Node.js 22 + `node:sqlite` broadcast studio engine powering the 24/7 Sovereign VPS livestream (`1280×720@30fps` via `Xvfb :99` + headless Chromium kiosk + `audio-engine.py` + `ffmpeg` RTMP) and the installable PWA **Studio Broadcast Director** web console (`/studio`).
 
 ## What It Does
-- **On-Air Broadcast HUD (`/`)**: Fixed `1280×720` broadcast canvas with self-hosted WOFF2 typography (`Syne`, `Space Grotesk`, `JetBrains Mono`), live 12-track autonomous fleet rail, 6 rotating scenes (`01 BRIDGE`, `02 EMPIRE`, `03 FORGE`, `04 TOPO`, `05 VELOCITY`, `06 APPS`), Dual-Layer U+2800 3D Braille Astrolabe, per-pixel tangent-space normal-mapped Quest 3S PBR sphere, 16 deduplicated Quest 3S PBR material packs, live co-host holographic avatars (`1NC0GN30 × GHOSTBYTE`) with 24-bar mirrored spectrum, Broadcast Lower-Third Chyron v2 (4 styles + countdown bar), and SSE zero-downtime hot-reload.
-- **Studio Broadcast Director GUI (`/studio` & `/control`)**: Responsive desktop/tablet/mobile production switcher with live 16:9 Program Monitor (Live HUD iframe or true Xvfb `/api/snapshot.png`), private local Preview Bus, 6-Scene switcher + cycle cadence + hotkeys (`0`, `1–6`, `K`, `R`), 1-Tap Show Macros, 16-pack PBR spotlight picker, 12-track audio deck & live TTS co-host shoutout composer, Broadcast Chyron studio with inline preview, custom bottom ticker bulletin editor, Scene 06 Apps card editor, and redacted Broadcast Logs viewer.
+- **On-Air Broadcast HUD (`/`)**: Fixed `1280×720` broadcast canvas with self-hosted WOFF2 typography (`Syne`, `Space Grotesk`, `JetBrains Mono`), live 12-track autonomous fleet rail, 6 rotating scenes (`01 BRIDGE`, `02 EMPIRE` with latency delta badges, `03 FORGE` with 16 unique PBR packs, `04 TOPO` with live encoder air-time, `05 VELOCITY` with stacked 24h run/PR bars, `06 APPS` Android + Meta Quest 3S board), Dual-Layer U+2800 3D Braille Astrolabe, tangent-space normal-mapped PBR sphere, live co-host avatars (`1NC0GN30 × GHOSTBYTE`) with 24-bar mirrored spectrum, Broadcast Lower-Third Chyron v2 (4 styles + live countdown bar), active Rundown Cue pill, and SSE zero-downtime hot-reload.
+- **Studio Broadcast Director GUI (`/studio` & `/control`)**: Installable mobile/desktop PWA (`/manifest.json`, `/icon.svg`) with Single & **ATEM Split A/B Studio Mode** (local Preview Bus + Program On-Air + `Cut Preview To Air`), rolling EPYC CPU & Co-Host Mic sparklines, 6-Scene switcher + cycle cadence + keyboard hotkeys (`0`, `1–6`, `K`, `R`), 1-Tap Show Macros, server-side **Timed Show Rundown Sequencer**, 16-pack PBR spotlight picker, 12-track audio deck & live TTS shoutout producer, saved Chyron Presets, custom bottom ticker bulletin editor, Scene 06 Apps card editor, and secret-redacted Broadcast Logs viewer.
 
 ## How It Works
 - Reads live SQLite state from `/home/zoth/agents/state.db` (`runs`, `readme_queue`, `qa_queue`, `pr_audits`, `ci_heals`, `site_health`, `gpu_jobs`, `x_posts`) and Quest 3S PBR packs from `/home/zoth/vr-workspace/gpu-assets`.
@@ -15,21 +15,25 @@ Zero-dependency Node.js 22 + `node:sqlite` broadcast studio engine powering the 
 ## HTTP Endpoints
 - `GET /` — `1280×720` Broadcast HUD (supports `?scene=bridge|empire|forge|topology|velocity|ecosystem`)
 - `GET /studio`, `GET /control` — Studio Broadcast Director Console
-- `GET /health` — Service version, reload nonce, SSE client count, and `ffmpeg`/`audio-engine`/`chromium`/`Xvfb` status
-- `GET /api/telemetry`, `GET /api/audio`, `GET /api/playlist`, `GET /api/logs`, `GET /api/events`, `GET /api/snapshot.png`
-- `POST /api/control/{scene,pbr,alert,ticker,ecosystem,audio,macro,reload}`
+- `GET /health` — Service version, reload nonce, SSE client count, active rundown state, and `ffmpeg`/`audio-engine`/`chromium`/`Xvfb` status
+- `GET /manifest.json`, `GET /icon.svg` — Installable Studio Director PWA manifest & SVG icon
+- `GET /api/telemetry`, `GET /api/audio`, `GET /api/playlist`, `GET /api/rundown`, `GET /api/presets`, `GET /api/logs`, `GET /api/events`, `GET /api/snapshot.png`
+- `POST /api/control/{scene,pbr,alert,presets,rundown,ticker,ecosystem,audio,macro,reload}`
 
 ## ZothOS CLI (`vps-studio`)
 ```bash
-vps-studio status
+vps-studio status [--json]
+vps-studio url
 vps-studio scene auto|bridge|empire|forge|topology|velocity|ecosystem [cycleSec]
 vps-studio macro ship_spotlight|pbr_showcase|empire_green|velocity_pulse|return_auto
+vps-studio rundown full_showcase|ship_special|pbr_tour|next|stop|status
 vps-studio alert "<headline>" "[detail]" [gold|cyan|em|crimson] [durationSec]
 vps-studio alert-clear
 vps-studio say 1nc0gn30|ghostbyte "<message>"
 vps-studio skip
 vps-studio pbr <slug|auto>
 vps-studio ticker "<bulletin|clear>"
+vps-studio logs
 vps-studio reload
 vps-studio snap [output.png]
 ```

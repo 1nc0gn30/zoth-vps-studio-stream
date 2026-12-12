@@ -16,6 +16,7 @@ Usage:
   vps-studio url
   vps-studio scene <auto|bridge|empire|forge|topology|velocity|ecosystem> [cycleSec]
   vps-studio macro <ship_spotlight|pbr_showcase|empire_green|velocity_pulse|return_auto>
+  vps-studio rundown <full_showcase|ship_special|pbr_tour|next|stop|status>
   vps-studio alert "<headline>" "[detail]" [gold|cyan|em|crimson] [durationSec]
   vps-studio alert-clear
   vps-studio say <1nc0gn30|ghostbyte> "<message>"
@@ -98,6 +99,11 @@ try {
     const macro = args[1];
     if (!macro) throw new Error('Specify macro: ship_spotlight | pbr_showcase | empire_green | velocity_pulse | return_auto');
     console.log(JSON.stringify(await postJson('/api/control/macro', { macro })));
+  } else if (cmd === 'rundown') {
+    const sub = args[1] || 'status';
+    if (sub === 'status') console.log(JSON.stringify(await getJson('/api/rundown'), null, 2));
+    else if (sub === 'stop' || sub === 'next') console.log(JSON.stringify(await postJson('/api/control/rundown', { action: sub })));
+    else console.log(JSON.stringify(await postJson('/api/control/rundown', { action: 'start', preset: sub })));
   } else if (cmd === 'alert') {
     const title = args[1];
     if (!title) throw new Error('Headline required');

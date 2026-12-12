@@ -85,7 +85,17 @@ try {
   // Health check
   const h = await fetch(`${base}/health`).then((r) => r.json());
   assert.equal(h.ok, true);
-  assert.equal(h.version, '9.1.0');
+  assert.equal(h.version, '9.5.0');
+
+  // PWA Manifest & Icon SVG
+  const rMan = await fetch(`${base}/manifest.json`);
+  assert.equal(rMan.status, 200);
+  const man = await rMan.json();
+  assert.equal(man.start_url, '/studio');
+  assert.equal(man.display, 'standalone');
+  const rIcon = await fetch(`${base}/icon.svg`);
+  assert.equal(rIcon.status, 200);
+  assert.ok((await rIcon.text()).includes('<svg'));
 
   // HTML routes & font serving
   const rHud = await fetch(`${base}/`);
@@ -204,7 +214,44 @@ try {
   const telEcoReset = await fetch(`${base}/api/telemetry`).then((r) => r.json());
   assert.equal(telEcoReset.ecosystemApps.length, 8);
 
-  console.log('ALL_TESTS_PASSED: 33/33 assertions verified cleanly!');
+  // Saved Chyron Presets API (default 6, save custom, delete, reset)
+  const pInit = await fetch(`${base}/api/presets`).then((r) => r.json());
+  assert.equal(pInit.ok, true);
+  assert.equal(pInit.presets.length, 6);
+  const pAdd = await fetch(`${base}/api/control/presets`, {
+    method: 'POST',
+    body: JSON.stringify({ id: 'custom-1', badge: 'DEMO', title: 'Live Studio Test', detail: 'ATEM v9.5', style: 'em', durationSec: 20 }),
+  }).then((r) => r.json());
+  assert.equal(pAdd.ok, true);
+  assert.equal(pAdd.presets[0].id, 'custom-1');
+  await fetch(`${base}/api/control/presets`, { method: 'POST', body: JSON.stringify({ action: 'delete', id: 'custom-1' }) });
+  const pAfterDel = await fetch(`${base}/api/presets`).then((r) => r.json());
+  assert.ok(!pAfterDel.presets.some((x) => x.id === 'custom-1'));
+  await fetch(`${base}/api/control/presets`, { method: 'POST', body: JSON.stringify({ reset: true }) });
+
+  // Timed Show Rundown Sequencer (start preset, verify step 0 scene & chyron, next step, stop & restore auto)
+  const badRd = await fetch(`${base}/api/control/rundown`, { method: 'POST', body: JSON.stringify({ action: 'start', preset: 'nope' }) });
+  assert.equal(badRd.status, 400);
+  const rdStart = await fetch(`${base}/api/control/rundown`, { method: 'POST', body: JSON.stringify({ action: 'start', preset: 'ship_special' }) }).then((r) => r.json());
+  assert.equal(rdStart.ok, true);
+  assert.equal(rdStart.active, true);
+  assert.equal(rdStart.stepIndex, 0);
+  assert.equal(rdStart.totalSteps, 3);
+  const telRd0 = await fetch(`${base}/api/telemetry`).then((r) => r.json());
+  assert.equal(telRd0.sceneMode, 'ecosystem');
+  assert.equal(telRd0.rundown.active, true);
+  const rdNext = await fetch(`${base}/api/control/rundown`, { method: 'POST', body: JSON.stringify({ action: 'next' }) }).then((r) => r.json());
+  assert.equal(rdNext.stepIndex, 1);
+  const telRd1 = await fetch(`${base}/api/telemetry`).then((r) => r.json());
+  assert.equal(telRd1.sceneMode, 'bridge');
+  assert.equal(telRd1.pbrPin, 'obsidian_gold_circuit');
+  const rdStop = await fetch(`${base}/api/control/rundown`, { method: 'POST', body: JSON.stringify({ action: 'stop' }) }).then((r) => r.json());
+  assert.equal(rdStop.active, false);
+  const telRdEnd = await fetch(`${base}/api/telemetry`).then((r) => r.json());
+  assert.equal(telRdEnd.sceneMode, 'auto');
+  assert.equal(telRdEnd.pbrPin, null);
+
+  console.log('ALL_TESTS_PASSED: 51/51 assertions verified cleanly!');
 } finally {
   server.close();
   fs.rmSync(tmpDir, { recursive: true, force: true });
