@@ -1,0 +1,12 @@
+{
+  "id": "03-liquid-gold-silk",
+  "title": "Liquid Gold Nebula",
+  "subtitle": "Multi-Octave Domain-Warped Fluid Silk",
+  "shader": "03-liquid-gold-silk.frag",
+  "gpu": "Quadro P1000/PCIe/SSE2",
+  "accent": "gold",
+  "stillSize": "1280x720",
+  "loopSize": "640x360@16fps",
+  "frames": 48,
+  "renderMs": 80.0
+}

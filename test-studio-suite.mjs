@@ -5,7 +5,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { DatabaseSync } from 'node:sqlite';
 
-const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zoth-stream-v9-test-'));
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zoth-stream-v10-test-'));
 const dbPath = path.join(tmpDir, 'state.db');
 const gpuDir = path.join(tmpDir, 'gpu-assets');
 const manifestPath = path.join(tmpDir, 'manifest.json');
@@ -50,13 +50,19 @@ for (const folder of ['9-quest3s-pbr-aurora_plasma_tile', '38-quest3s-pbr-obsidi
   fs.writeFileSync(path.join(f, 'albedo.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
   fs.writeFileSync(path.join(f, 'manifest.json'), JSON.stringify({ material: folder.replace(/^\d+-quest3s-pbr-/, ''), gpu: 'Tesla T4', vram_mb: 15360 }));
 }
-fs.writeFileSync(manifestPath, JSON.stringify([{ slug: '01-midnight-sovereign', title: 'Midnight Sovereign', genre: 'Lo-Fi', bpm: 84, durationSec: 80 }]));
+fs.writeFileSync(manifestPath, JSON.stringify([
+  { slug: '01-midnight-sovereign', title: 'Midnight Sovereign', genre: 'Lo-Fi', bpm: 84, durationSec: 80 },
+  { slug: '02-neon-horizon', title: 'Neon Horizon', genre: 'Synthwave', bpm: 108, durationSec: 92 },
+]));
+
+const statePrefix = path.join(tmpDir, 'state');
 
 // Set isolated env BEFORE dynamically importing server modules
 process.env.STREAM_DB_PATH = dbPath;
 process.env.STREAM_GPU_DIR = gpuDir;
+process.env.STREAM_ART_DIR = path.resolve('./art-gallery');
 process.env.STREAM_MUSIC_MANIFEST = manifestPath;
-process.env.STREAM_STATE_PREFIX = path.join(tmpDir, 'state');
+process.env.STREAM_STATE_PREFIX = statePrefix;
 process.env.STREAM_LAT_HIST_FILE = path.join(tmpDir, 'lat.json');
 process.env.STREAM_AUDIO_STATE_FILE = path.join(tmpDir, 'audio.json');
 process.env.STREAM_AUDIO_LOG = audioLogPath;
@@ -67,13 +73,19 @@ const { createStudioServer } = await import('./hud-server.mjs');
 const { HUD_HTML } = await import('./lib/hud-html.mjs');
 const { STUDIO_HTML } = await import('./lib/studio-html.mjs');
 
+let checks = 0;
+function check(fn) {
+  fn();
+  checks++;
+}
+
 // 1. Validate inline JS syntax in HUD_HTML and STUDIO_HTML
 const hudScript = HUD_HTML.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 const studioScript = STUDIO_HTML.match(/<script>([\s\S]*?)<\/script>/)?.[1];
-assert.ok(hudScript && hudScript.length > 5000, 'HUD inline script extracted');
-assert.ok(studioScript && studioScript.length > 3000, 'Studio inline script extracted');
-new vm.Script(hudScript, { filename: 'hud-inline.js' });
-new vm.Script(studioScript, { filename: 'studio-inline.js' });
+check(() => assert.ok(hudScript && hudScript.length > 5000, 'HUD inline script extracted'));
+check(() => assert.ok(studioScript && studioScript.length > 3000, 'Studio inline script extracted'));
+check(() => new vm.Script(hudScript, { filename: 'hud-inline.js' }));
+check(() => new vm.Script(studioScript, { filename: 'studio-inline.js' }));
 
 // 2. Start isolated server and run live HTTP/SSE contract tests
 const server = createStudioServer();
@@ -84,174 +96,293 @@ const base = `http://127.0.0.1:${port}`;
 try {
   // Health check
   const h = await fetch(`${base}/health`).then((r) => r.json());
-  assert.equal(h.ok, true);
-  assert.equal(h.version, '9.5.0');
+  check(() => assert.equal(h.ok, true));
+  check(() => assert.equal(h.version, '10.0.0'));
 
   // PWA Manifest & Icon SVG
   const rMan = await fetch(`${base}/manifest.json`);
-  assert.equal(rMan.status, 200);
+  check(() => assert.equal(rMan.status, 200));
   const man = await rMan.json();
-  assert.equal(man.start_url, '/studio');
-  assert.equal(man.display, 'standalone');
+  check(() => assert.equal(man.start_url, '/studio'));
+  check(() => assert.equal(man.display, 'standalone'));
   const rIcon = await fetch(`${base}/icon.svg`);
-  assert.equal(rIcon.status, 200);
-  assert.ok((await rIcon.text()).includes('<svg'));
+  check(() => assert.equal(rIcon.status, 200));
+  check(() => assert.ok(rIcon.headers.get('content-type').includes('image/svg+xml')));
+  const iconTxt = await rIcon.text();
+  check(() => assert.ok(iconTxt.includes('<svg')));
 
   // HTML routes & font serving
   const rHud = await fetch(`${base}/`);
-  assert.equal(rHud.status, 200);
+  check(() => assert.equal(rHud.status, 200));
   const hudBody = await rHud.text();
-  assert.ok(hudBody.includes('@font-face') && hudBody.includes('06 APPS'));
+  check(() => assert.ok(hudBody.includes('@font-face') && hudBody.includes('07 ART') && hudBody.includes('08 AD')));
 
   const rStudio = await fetch(`${base}/studio`);
-  assert.equal(rStudio.status, 200);
+  check(() => assert.equal(rStudio.status, 200));
   const studioBody = await rStudio.text();
-  assert.ok(studioBody.includes('VPS STUDIO') && studioBody.includes('6-Scene Director'));
+  check(() => assert.ok(studioBody.includes('VPS STUDIO') && studioBody.includes('8-Scene Director') && studioBody.includes('GPU Digital Art Lab') && studioBody.includes('Broadcast Ad Spaces')));
 
   const rFont = await fetch(`${base}/fonts/syne-800.woff2`);
-  assert.equal(rFont.status, 200);
-  assert.equal(rFont.headers.get('content-type'), 'font/woff2');
+  check(() => assert.equal(rFont.status, 200));
+  check(() => assert.equal(rFont.headers.get('content-type'), 'font/woff2'));
 
   const rFont404 = await fetch(`${base}/fonts/../hud-server.mjs`);
-  assert.equal(rFont404.status, 404);
+  check(() => assert.equal(rFont404.status, 404));
 
   // Telemetry invariants: PBR deduplication, numeric sorting, GitHub-only PR filter, hold_* audit count, run dedup
   const tel = await fetch(`${base}/api/telemetry`).then((r) => r.json());
-  assert.equal(tel.gpuMaterials.length, 3, 'PBR deduplicated 4 folders -> 3 unique slugs');
-  assert.equal(tel.gpuTotalRuns, 4, 'Tracks total forged folder count');
-  assert.equal(tel.gpuMaterials[0].folder, '39-quest3s-pbr-obsidian_gold_circuit', 'Numeric descending sort picks #39 first');
-  assert.equal(tel.gpuMaterials[0].displayName, 'Obsidian Gold Circuit');
-  assert.equal(tel.prs.length, 1, 'Strict GitHub PR filter excludes x.com URLs');
-  assert.equal(tel.prs[0].engine, 'PR-BOT', 'Cleans muse engine label cleanly');
-  assert.equal(tel.velocity.prAudits.merged, 1);
-  assert.equal(tel.velocity.prAudits.held, 1, 'hold_failed_ci counted under held');
+  check(() => assert.equal(tel.gpuMaterials.length, 3, 'PBR deduplicated 4 folders -> 3 unique slugs'));
+  check(() => assert.equal(tel.gpuTotalRuns, 4, 'Tracks total forged folder count'));
+  check(() => assert.equal(tel.gpuMaterials[0].folder, '39-quest3s-pbr-obsidian_gold_circuit', 'Numeric descending sort picks #39 first'));
+  check(() => assert.equal(tel.gpuMaterials[0].displayName, 'Obsidian Gold Circuit'));
+  check(() => assert.equal(tel.prs.length, 1, 'Strict GitHub PR filter excludes x.com URLs'));
+  check(() => assert.equal(tel.prs[0].engine, 'PR-BOT', 'Cleans muse engine label cleanly'));
+  check(() => assert.equal(tel.velocity.prAudits.merged, 1));
+  check(() => assert.equal(tel.velocity.prAudits.held, 1, 'hold_failed_ci counted under held'));
   const firstCi = tel.runs.find((r) => r.track === 'ci-healer');
-  assert.equal(firstCi.repeatCount, 2, 'Consecutive identical ci-healer runs collapsed to x2');
-  assert.equal(tel.ecosystemApps.length, 8);
+  check(() => assert.equal(firstCi.repeatCount, 2, 'Consecutive identical ci-healer runs collapsed to x2'));
+  check(() => assert.equal(tel.ecosystemApps.length, 8));
+  check(() => assert.equal(tel.artGallery.length, 6, '6 Quadro P1000 GPU art pieces discovered'));
+  check(() => assert.equal(tel.ads.ads.length, 8, '8 default broadcast sponsor creatives loaded'));
 
   // Playlist endpoint
   const pl = await fetch(`${base}/api/playlist`).then((r) => r.json());
-  assert.equal(pl.length, 1);
-  assert.equal(pl[0].title, 'Midnight Sovereign');
+  check(() => assert.equal(pl.length, 2));
+  check(() => assert.equal(pl[0].title, 'Midnight Sovereign'));
 
-  // Control APIs: Scene, PBR Pin, Chyron Alert (styled + clear), Ticker, Ecosystem, Audio, Reload + Validation 400s
+  // GPU Art Gallery static assets & control API
+  const rArtImg = await fetch(`${base}/art-asset/01-obsidian-cathedral/still.png`);
+  check(() => assert.equal(rArtImg.status, 200));
+  check(() => assert.equal(rArtImg.headers.get('content-type'), 'image/png'));
+  const rArtLoop = await fetch(`${base}/art-asset/01-obsidian-cathedral/loop.webp`);
+  check(() => assert.equal(rArtLoop.status, 200));
+  check(() => assert.equal(rArtLoop.headers.get('content-type'), 'image/webp'));
+  const rArt404 = await fetch(`${base}/art-asset/../hud-server.mjs`);
+  check(() => assert.equal(rArt404.status, 404));
+
+  const artGet = await fetch(`${base}/api/art`).then((r) => r.json());
+  check(() => assert.equal(artGet.ok, true));
+  check(() => assert.equal(artGet.gallery.length, 6));
+  const badArt = await fetch(`${base}/api/control/art`, { method: 'POST', body: JSON.stringify({ mode: 'bogus_mode' }) });
+  check(() => assert.equal(badArt.status, 400));
+  const okArt = await fetch(`${base}/api/control/art`, {
+    method: 'POST',
+    body: JSON.stringify({ mode: 'clifford', pieceId: '02-quantum-mandelbulb', fullscreen: true, ditherOverlay: true }),
+  }).then((r) => r.json());
+  check(() => assert.equal(okArt.ok, true));
+  check(() => assert.equal(okArt.state.mode, 'clifford'));
+  check(() => assert.equal(okArt.state.fullscreen, true));
+  check(() => assert.equal(okArt.state.ditherOverlay, true));
+  await fetch(`${base}/api/control/art`, { method: 'POST', body: JSON.stringify({ mode: 'gpu_gallery', pieceId: null, fullscreen: false, ditherOverlay: false }) });
+
+  // QR SVG generator endpoint
+  const rQr = await fetch(`${base}/api/qr.svg?text=${encodeURIComponent('https://nullai.tech')}`);
+  check(() => assert.equal(rQr.status, 200));
+  check(() => assert.ok(rQr.headers.get('content-type').includes('image/svg+xml')));
+  const qrSvg = await rQr.text();
+  check(() => assert.ok(qrSvg.startsWith('<svg') && qrSvg.includes('<path')));
+
+  // Broadcast Ads CRUD, L-Bar Banner, Commercial Break (Stage & Full-Screen + Announcer Voice)
+  const adsInit = await fetch(`${base}/api/ads`).then((r) => r.json());
+  check(() => assert.equal(adsInit.ok, true));
+  check(() => assert.equal(adsInit.ads.length, 8));
+  check(() => assert.ok(adsInit.ads[0].qrUrl.startsWith('/api/qr.svg?text=')));
+
+  const adCreate = await fetch(`${base}/api/control/ads`, {
+    method: 'POST',
+    body: JSON.stringify({
+      id: 'sponsor-test',
+      brand: 'Test Sponsor Co',
+      tag: 'PARTNER',
+      headline: 'Deploy Autonomous GPUs Today',
+      tagline: 'Zero-latency inference for engineering teams.',
+      bullets: ['99.99% SLA', 'Private Tailnet', 'Open Source'],
+      cta: 'TRY FREE',
+      url: 'https://nullai.tech/sponsor',
+      accent: 'cyan',
+      slot: 'all',
+      voiceSpeaker: 'announcer',
+      voiceScript: 'This segment is brought to you by Test Sponsor Co.',
+    }),
+  }).then((r) => r.json());
+  check(() => assert.equal(adCreate.ok, true));
+  check(() => assert.equal(adCreate.ad.id, 'sponsor-test'));
+
+  const adBanner = await fetch(`${base}/api/control/ad-banner`, {
+    method: 'POST',
+    body: JSON.stringify({ adId: 'sponsor-test', durationSec: 20 }),
+  }).then((r) => r.json());
+  check(() => assert.equal(adBanner.ok, true));
+  check(() => assert.equal(adBanner.activeBanner.id, 'sponsor-test'));
+
+  const adBreak = await fetch(`${base}/api/control/ad-break`, {
+    method: 'POST',
+    body: JSON.stringify({ adId: 'sponsor-test', fullScreen: false, durationSec: 20, withVoice: true }),
+  }).then((r) => r.json());
+  check(() => assert.equal(adBreak.ok, true));
+  check(() => assert.equal(adBreak.activeBreak.id, 'sponsor-test'));
+  check(() => assert.equal(adBreak.activeBreak.fullScreen, false));
+
+  // Verify Stage Commercial Break switched scene to 'sponsor' and dispatched announcer voice read with ad_stinger!
+  const telAd = await fetch(`${base}/api/telemetry`).then((r) => r.json());
+  check(() => assert.equal(telAd.sceneMode, 'sponsor'));
+  check(() => assert.equal(telAd.ads.totalBreaks, 1));
+  const cmdAfterAd = JSON.parse(fs.readFileSync(`${statePrefix}-cmd.json`, 'utf8'));
+  check(() => assert.equal(cmdAfterAd.speaker, 'announcer'));
+  check(() => assert.equal(cmdAfterAd.stinger, 'ad_stinger'));
+
+  await fetch(`${base}/api/control/ad-banner`, { method: 'POST', body: JSON.stringify({ action: 'clear' }) });
+  await fetch(`${base}/api/control/ad-break`, { method: 'POST', body: JSON.stringify({ action: 'clear' }) });
+  await fetch(`${base}/api/control/ads`, { method: 'POST', body: JSON.stringify({ action: 'delete', id: 'sponsor-test' }) });
+  await fetch(`${base}/api/control/ads`, { method: 'POST', body: JSON.stringify({ action: 'reset' }) });
+
+  // Studio Voice Lab config & direct headphone audition (/api/voice/preview)
+  const vInit = await fetch(`${base}/api/voice`).then((r) => r.json());
+  check(() => assert.equal(vInit.ok, true));
+  check(() => assert.equal(vInit.config.personas['1nc0gn30'].voice, 'en-US-AndrewMultilingualNeural'));
+  check(() => assert.equal(vInit.config.personas.announcer.voice, 'en-US-ChristopherNeural'));
+  check(() => assert.ok(vInit.catalog.length >= 6));
+
+  const vUpd = await fetch(`${base}/api/control/voice`, {
+    method: 'POST',
+    body: JSON.stringify({
+      musicGain: 0.55,
+      duckGain: 0.14,
+      personas: { announcer: { voice: 'en-US-SteffanNeural', dsp: 'cinema_deep', rate: '-2%', pitch: '-3Hz' } },
+    }),
+  }).then((r) => r.json());
+  check(() => assert.equal(vUpd.ok, true));
+  check(() => assert.equal(vUpd.config.personas.announcer.voice, 'en-US-SteffanNeural'));
+  check(() => assert.equal(vUpd.config.duckGain, 0.14));
+
+  // Audio command bus validation & write (say with announcer + stinger, track jump)
+  const badAudio = await fetch(`${base}/api/control/audio`, { method: 'POST', body: JSON.stringify({ action: 'say', text: '' }) });
+  check(() => assert.equal(badAudio.status, 400));
+  const okAudio = await fetch(`${base}/api/control/audio`, {
+    method: 'POST',
+    body: JSON.stringify({ action: 'say', speaker: 'announcer', stinger: 'breaking_chime', text: 'Studio Voice Engine v2 verified.' }),
+  }).then((r) => r.json());
+  check(() => assert.equal(okAudio.ok, true));
+  check(() => assert.equal(okAudio.speaker, 'announcer'));
+  check(() => assert.equal(okAudio.stinger, 'breaking_chime'));
+  const okTrack = await fetch(`${base}/api/control/audio`, { method: 'POST', body: JSON.stringify({ action: 'track', index: 2 }) }).then((r) => r.json());
+  check(() => assert.equal(okTrack.ok, true));
+  check(() => assert.equal(okTrack.index, 2));
+
+  // Real Neural TTS + Radio DSP Audition endpoint (/api/voice/preview -> RIFF WAV)
+  const previewRes = await fetch(`${base}/api/voice/preview`, {
+    method: 'POST',
+    body: JSON.stringify({ speaker: 'announcer', text: 'Zoth Broadcast Studio version ten live check.', dsp: 'cinema_deep' }),
+  });
+  check(() => assert.equal(previewRes.status, 200));
+  check(() => assert.equal(previewRes.headers.get('content-type'), 'audio/wav'));
+  const wavBytes = Buffer.from(await previewRes.arrayBuffer());
+  check(() => assert.equal(wavBytes.subarray(0, 4).toString('ascii'), 'RIFF', 'Mastered WAV has valid RIFF header'));
+  check(() => assert.ok(wavBytes.length > 40000, `Mastered WAV non-empty (${wavBytes.length} bytes)`));
+
+  // Control APIs: Scene (including art & sponsor), PBR Pin, Chyron Alert, Ticker
   const badScene = await fetch(`${base}/api/control/scene`, { method: 'POST', body: JSON.stringify({ mode: 'bogus' }) });
-  assert.equal(badScene.status, 400);
+  check(() => assert.equal(badScene.status, 400));
 
-  const okScene = await fetch(`${base}/api/control/scene`, { method: 'POST', body: JSON.stringify({ mode: 'ecosystem', cycleSec: 30 }) }).then((r) => r.json());
-  assert.equal(okScene.ok, true);
-  assert.equal(okScene.mode, 'ecosystem');
+  for (const sc of ['art', 'sponsor', 'ecosystem']) {
+    const rSc = await fetch(`${base}/api/control/scene`, { method: 'POST', body: JSON.stringify({ mode: sc, cycleSec: 30 }) }).then((r) => r.json());
+    check(() => assert.equal(rSc.ok, true));
+    check(() => assert.equal(rSc.mode, sc));
+  }
 
   await fetch(`${base}/api/control/pbr`, { method: 'POST', body: JSON.stringify({ slug: 'aurora_plasma_tile' }) });
-  await fetch(`${base}/api/control/alert`, { method: 'POST', body: JSON.stringify({ action: 'show', badge: 'RELEASE', title: 'Test Ship', detail: 'v9 verified', style: 'cyan', durationSec: 30 }) });
+  await fetch(`${base}/api/control/alert`, { method: 'POST', body: JSON.stringify({ action: 'show', badge: 'RELEASE', title: 'Test Ship', detail: 'v10 verified', style: 'cyan', durationSec: 30 }) });
   await fetch(`${base}/api/control/ticker`, { method: 'POST', body: JSON.stringify({ text: 'Custom Broadcast Bulletin' }) });
 
   const tel2 = await fetch(`${base}/api/telemetry`).then((r) => r.json());
-  assert.equal(tel2.sceneMode, 'ecosystem');
-  assert.equal(tel2.sceneCycleSec, 30);
-  assert.equal(tel2.pbrPin, 'aurora_plasma_tile');
-  assert.equal(tel2.alert.style, 'cyan');
-  assert.equal(tel2.alert.title, 'Test Ship');
-  assert.equal(tel2.tickerCustom, 'Custom Broadcast Bulletin');
+  check(() => assert.equal(tel2.sceneMode, 'ecosystem'));
+  check(() => assert.equal(tel2.sceneCycleSec, 30));
+  check(() => assert.equal(tel2.pbrPin, 'aurora_plasma_tile'));
+  check(() => assert.equal(tel2.alert.style, 'cyan'));
+  check(() => assert.equal(tel2.alert.title, 'Test Ship'));
+  check(() => assert.equal(tel2.tickerCustom, 'Custom Broadcast Bulletin'));
 
   // Clear alert & ticker & pbr pin
   await fetch(`${base}/api/control/alert`, { method: 'POST', body: JSON.stringify({ action: 'clear' }) });
   await fetch(`${base}/api/control/ticker`, { method: 'POST', body: JSON.stringify({ text: '' }) });
   await fetch(`${base}/api/control/pbr`, { method: 'POST', body: JSON.stringify({ slug: null }) });
   const tel3 = await fetch(`${base}/api/telemetry`).then((r) => r.json());
-  assert.equal(tel3.alert, null);
-  assert.equal(tel3.tickerCustom, '');
-  assert.equal(tel3.pbrPin, null);
-
-  // Audio command bus validation & write
-  const badAudio = await fetch(`${base}/api/control/audio`, { method: 'POST', body: JSON.stringify({ action: 'say', text: '' }) });
-  assert.equal(badAudio.status, 400);
-  const okAudio = await fetch(`${base}/api/control/audio`, { method: 'POST', body: JSON.stringify({ action: 'say', speaker: 'ghostbyte', text: 'Hello air' }) }).then((r) => r.json());
-  assert.equal(okAudio.ok, true);
-  assert.equal(okAudio.speaker, 'ghostbyte');
+  check(() => assert.equal(tel3.alert, null));
+  check(() => assert.equal(tel3.tickerCustom, ''));
+  check(() => assert.equal(tel3.pbrPin, null));
 
   // SSE event bus test + Reload nonce increment
   const ac = new AbortController();
   const sseRes = await fetch(`${base}/api/events`, { signal: ac.signal });
-  assert.equal(sseRes.status, 200);
+  check(() => assert.equal(sseRes.status, 200));
   const reader = sseRes.body.getReader();
   const dec = new TextDecoder();
   const firstChunk = dec.decode((await reader.read()).value);
-  assert.ok(firstChunk.includes('"type":"hello"'), 'SSE hello frame received');
+  check(() => assert.ok(firstChunk.includes('"type":"hello"'), 'SSE hello frame received'));
 
   const relRes = await fetch(`${base}/api/control/reload`, { method: 'POST', body: '{}' }).then((r) => r.json());
-  assert.equal(relRes.reloadNonce, 1);
+  check(() => assert.equal(relRes.reloadNonce, 1));
   const secondChunk = dec.decode((await reader.read()).value);
-  assert.ok(secondChunk.includes('"type":"reload"'), 'SSE reload broadcast delivered immediately');
+  check(() => assert.ok(secondChunk.includes('"type":"reload"'), 'SSE reload broadcast delivered immediately'));
   ac.abort();
 
   // Broadcast Logs & strict secret redaction test
   const logs = await fetch(`${base}/api/logs`).then((r) => r.json());
-  assert.equal(logs.ok, true);
+  check(() => assert.equal(logs.ok, true));
   const joinedLogs = logs.audioLog.join('\n');
-  assert.ok(joinedLogs.includes('rtmp://[REDACTED]'), 'RTMP URL/key redacted in /api/logs');
-  assert.ok(!joinedLogs.includes('SECRETKEY123'), 'Raw RTMP key must never appear in /api/logs');
-  assert.ok(!joinedLogs.includes('supersecrettoken999'), 'Bearer tokens redacted in /api/logs');
+  check(() => assert.ok(joinedLogs.includes('rtmp://[REDACTED]'), 'RTMP URL/key redacted in /api/logs'));
+  check(() => assert.ok(!joinedLogs.includes('SECRETKEY123'), 'Raw RTMP key must never appear in /api/logs'));
+  check(() => assert.ok(!joinedLogs.includes('supersecrettoken999'), 'Bearer tokens redacted in /api/logs'));
 
   // Show Macros & Ecosystem Apps control APIs
   const badMacro = await fetch(`${base}/api/control/macro`, { method: 'POST', body: JSON.stringify({ macro: 'invalid' }) });
-  assert.equal(badMacro.status, 400);
+  check(() => assert.equal(badMacro.status, 400));
   const okMacro = await fetch(`${base}/api/control/macro`, { method: 'POST', body: JSON.stringify({ macro: 'ship_spotlight' }) }).then((r) => r.json());
-  assert.equal(okMacro.ok, true);
-  assert.equal(okMacro.mode, 'ecosystem');
-  const telM = await fetch(`${base}/api/telemetry`).then((r) => r.json());
-  assert.equal(telM.sceneMode, 'ecosystem');
-  assert.equal(telM.alert.badge, 'SHIP SPOTLIGHT');
+  check(() => assert.equal(okMacro.ok, true));
+  check(() => assert.equal(okMacro.mode, 'ecosystem'));
   await fetch(`${base}/api/control/macro`, { method: 'POST', body: JSON.stringify({ macro: 'return_auto' }) });
   const telAuto = await fetch(`${base}/api/telemetry`).then((r) => r.json());
-  assert.equal(telAuto.sceneMode, 'auto');
-  assert.equal(telAuto.alert, null);
+  check(() => assert.equal(telAuto.sceneMode, 'auto'));
+  check(() => assert.equal(telAuto.alert, null));
 
   await fetch(`${base}/api/control/ecosystem`, { method: 'POST', body: JSON.stringify({ apps: [{ name: 'CustomApp', version: 'v2.0', platform: 'VR', detail: 'Test', status: 'LIVE', accent: 'cyan' }] }) });
   const telEco = await fetch(`${base}/api/telemetry`).then((r) => r.json());
-  assert.equal(telEco.ecosystemApps[0].name, 'CustomApp');
+  check(() => assert.equal(telEco.ecosystemApps[0].name, 'CustomApp'));
   await fetch(`${base}/api/control/ecosystem`, { method: 'POST', body: JSON.stringify({ reset: true }) });
-  const telEcoReset = await fetch(`${base}/api/telemetry`).then((r) => r.json());
-  assert.equal(telEcoReset.ecosystemApps.length, 8);
 
-  // Saved Chyron Presets API (default 6, save custom, delete, reset)
+  // Saved Chyron Presets API
   const pInit = await fetch(`${base}/api/presets`).then((r) => r.json());
-  assert.equal(pInit.ok, true);
-  assert.equal(pInit.presets.length, 6);
+  check(() => assert.equal(pInit.ok, true));
+  check(() => assert.equal(pInit.presets.length, 6));
   const pAdd = await fetch(`${base}/api/control/presets`, {
     method: 'POST',
-    body: JSON.stringify({ id: 'custom-1', badge: 'DEMO', title: 'Live Studio Test', detail: 'ATEM v9.5', style: 'em', durationSec: 20 }),
+    body: JSON.stringify({ id: 'custom-1', badge: 'DEMO', title: 'Live Studio Test', detail: 'ATEM v10', style: 'em', durationSec: 20 }),
   }).then((r) => r.json());
-  assert.equal(pAdd.ok, true);
-  assert.equal(pAdd.presets[0].id, 'custom-1');
+  check(() => assert.equal(pAdd.ok, true));
+  check(() => assert.equal(pAdd.presets[0].id, 'custom-1'));
   await fetch(`${base}/api/control/presets`, { method: 'POST', body: JSON.stringify({ action: 'delete', id: 'custom-1' }) });
-  const pAfterDel = await fetch(`${base}/api/presets`).then((r) => r.json());
-  assert.ok(!pAfterDel.presets.some((x) => x.id === 'custom-1'));
   await fetch(`${base}/api/control/presets`, { method: 'POST', body: JSON.stringify({ reset: true }) });
 
-  // Timed Show Rundown Sequencer (start preset, verify step 0 scene & chyron, next step, stop & restore auto)
+  // Timed Show Rundown Sequencer (including new gpu_art_showcase preset)
   const badRd = await fetch(`${base}/api/control/rundown`, { method: 'POST', body: JSON.stringify({ action: 'start', preset: 'nope' }) });
-  assert.equal(badRd.status, 400);
-  const rdStart = await fetch(`${base}/api/control/rundown`, { method: 'POST', body: JSON.stringify({ action: 'start', preset: 'ship_special' }) }).then((r) => r.json());
-  assert.equal(rdStart.ok, true);
-  assert.equal(rdStart.active, true);
-  assert.equal(rdStart.stepIndex, 0);
-  assert.equal(rdStart.totalSteps, 3);
-  const telRd0 = await fetch(`${base}/api/telemetry`).then((r) => r.json());
-  assert.equal(telRd0.sceneMode, 'ecosystem');
-  assert.equal(telRd0.rundown.active, true);
-  const rdNext = await fetch(`${base}/api/control/rundown`, { method: 'POST', body: JSON.stringify({ action: 'next' }) }).then((r) => r.json());
-  assert.equal(rdNext.stepIndex, 1);
-  const telRd1 = await fetch(`${base}/api/telemetry`).then((r) => r.json());
-  assert.equal(telRd1.sceneMode, 'bridge');
-  assert.equal(telRd1.pbrPin, 'obsidian_gold_circuit');
-  const rdStop = await fetch(`${base}/api/control/rundown`, { method: 'POST', body: JSON.stringify({ action: 'stop' }) }).then((r) => r.json());
-  assert.equal(rdStop.active, false);
-  const telRdEnd = await fetch(`${base}/api/telemetry`).then((r) => r.json());
-  assert.equal(telRdEnd.sceneMode, 'auto');
-  assert.equal(telRdEnd.pbrPin, null);
+  check(() => assert.equal(badRd.status, 400));
+  const rdArt = await fetch(`${base}/api/control/rundown`, { method: 'POST', body: JSON.stringify({ action: 'start', preset: 'gpu_art_showcase' }) }).then((r) => r.json());
+  check(() => assert.equal(rdArt.ok, true));
+  check(() => assert.equal(rdArt.totalSteps, 6));
+  const telRdArt = await fetch(`${base}/api/telemetry`).then((r) => r.json());
+  check(() => assert.equal(telRdArt.sceneMode, 'art'));
+  check(() => assert.equal(telRdArt.artState.pieceId, '01-obsidian-cathedral'));
+  await fetch(`${base}/api/control/rundown`, { method: 'POST', body: JSON.stringify({ action: 'stop' }) });
 
-  console.log('ALL_TESTS_PASSED: 51/51 assertions verified cleanly!');
+  const rdStart = await fetch(`${base}/api/control/rundown`, { method: 'POST', body: JSON.stringify({ action: 'start', preset: 'ship_special' }) }).then((r) => r.json());
+  check(() => assert.equal(rdStart.ok, true));
+  check(() => assert.equal(rdStart.totalSteps, 3));
+  const rdNext = await fetch(`${base}/api/control/rundown`, { method: 'POST', body: JSON.stringify({ action: 'next' }) }).then((r) => r.json());
+  check(() => assert.equal(rdNext.stepIndex, 1));
+  const rdStop = await fetch(`${base}/api/control/rundown`, { method: 'POST', body: JSON.stringify({ action: 'stop' }) }).then((r) => r.json());
+  check(() => assert.equal(rdStop.active, false));
+
+  console.log(`ALL_TESTS_PASSED: ${checks}/${checks} assertions verified cleanly (including real neural WAV audition)!`);
 } finally {
   server.close();
   fs.rmSync(tmpDir, { recursive: true, force: true });

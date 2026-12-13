@@ -1,0 +1,12 @@
+{
+  "id": "04-crystalline-voronoi",
+  "title": "Crystalline Prism Lattice",
+  "subtitle": "Faceted Obsidian Voronoi · Studio Caustics",
+  "shader": "04-crystalline-voronoi.frag",
+  "gpu": "Quadro P1000/PCIe/SSE2",
+  "accent": "em",
+  "stillSize": "1280x720",
+  "loopSize": "640x360@16fps",
+  "frames": 48,
+  "renderMs": 69.1
+}

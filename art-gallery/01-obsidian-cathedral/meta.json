@@ -1,0 +1,12 @@
+{
+  "id": "01-obsidian-cathedral",
+  "title": "Obsidian Gold Cathedral",
+  "subtitle": "Raymarched 3D SDF Vault · Volumetric God-Rays",
+  "shader": "01-obsidian-cathedral.frag",
+  "gpu": "Quadro P1000/PCIe/SSE2",
+  "accent": "gold",
+  "stillSize": "1280x720",
+  "loopSize": "640x360@16fps",
+  "frames": 48,
+  "renderMs": 118.9
+}

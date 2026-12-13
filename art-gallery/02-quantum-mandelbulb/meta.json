@@ -1,0 +1,12 @@
+{
+  "id": "02-quantum-mandelbulb",
+  "title": "Quantum Mandelbulb",
+  "subtitle": "3D Power-8 Fractal · Orbit-Trap Iridescence",
+  "shader": "02-quantum-mandelbulb.frag",
+  "gpu": "Quadro P1000/PCIe/SSE2",
+  "accent": "cyan",
+  "stillSize": "1280x720",
+  "loopSize": "640x360@16fps",
+  "frames": 48,
+  "renderMs": 267.7
+}

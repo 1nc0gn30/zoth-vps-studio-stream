@@ -1,0 +1,12 @@
+{
+  "id": "06-bayer-cyber-horizon",
+  "title": "Ordered Bayer Horizon",
+  "subtitle": "Retrowave 24K Sun · Bayer 4×4 Dither Grid",
+  "shader": "06-bayer-cyber-horizon.frag",
+  "gpu": "Quadro P1000/PCIe/SSE2",
+  "accent": "gold",
+  "stillSize": "1280x720",
+  "loopSize": "640x360@16fps",
+  "frames": 48,
+  "renderMs": 56.5
+}

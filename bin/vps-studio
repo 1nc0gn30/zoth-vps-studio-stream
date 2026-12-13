@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * vps-studio — CLI controller for Zoth Sovereign VPS Broadcast Studio v9.1
+ * vps-studio — CLI controller for Zoth Sovereign VPS Broadcast Studio v10.0
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,17 +9,25 @@ const BASE = (process.env.VPS_STUDIO_URL || 'http://127.0.0.1:8799').replace(/\/
 const TAILNET_URL = 'https://zothos.tailb0828c.ts.net:8799/studio';
 
 function usage() {
-  console.log(`vps-studio — Zoth Sovereign VPS Broadcast Studio CLI (v9.1)
+  console.log(`vps-studio — Zoth Sovereign VPS Broadcast Studio CLI (v10.0)
 
 Usage:
   vps-studio status [--json]
   vps-studio url
-  vps-studio scene <auto|bridge|empire|forge|topology|velocity|ecosystem> [cycleSec]
+  vps-studio scene <auto|bridge|empire|forge|topology|velocity|ecosystem|art|sponsor> [cycleSec]
+  vps-studio art <gpu_gallery|clifford|mandala|flow_silk> [pieceId]
+  vps-studio cinema <on|off> [dither:on|off]
+  vps-studio ads
+  vps-studio ad-lbar [adId] [durationSec]
+  vps-studio ad-break [adId] [stage|full] [durationSec] [novoice]
+  vps-studio ad-clear
   vps-studio macro <ship_spotlight|pbr_showcase|empire_green|velocity_pulse|return_auto>
-  vps-studio rundown <full_showcase|ship_special|pbr_tour|next|stop|status>
+  vps-studio rundown <full_showcase|ship_special|pbr_tour|gpu_art_showcase|next|stop|status>
   vps-studio alert "<headline>" "[detail]" [gold|cyan|em|crimson] [durationSec]
   vps-studio alert-clear
-  vps-studio say <1nc0gn30|ghostbyte> "<message>"
+  vps-studio say <1nc0gn30|ghostbyte|announcer> "<message>" [ad_stinger|breaking_chime]
+  vps-studio voice
+  vps-studio track <1-12>
   vps-studio skip
   vps-studio pbr <slug|auto>
   vps-studio ticker "<bulletin|clear>"
@@ -73,11 +81,18 @@ try {
       sceneMode: t.sceneMode,
       sceneCycleSec: t.sceneCycleSec,
       pbrPin: t.pbrPin,
+      artMode: t.artState?.mode || 'gpu_gallery',
+      artFullscreen: Boolean(t.artState?.fullscreen),
+      gpuArtPieces: (t.artGallery || []).length,
+      adsActive: (t.ads?.ads || []).filter((x) => x.active).length,
+      adImpressions: t.ads?.totalImpressions || 0,
+      adBreaks: t.ads?.totalBreaks || 0,
       totalRuns: t.totalRuns,
       prTotal: t.prTotal,
       uniquePbrPacks: (t.gpuMaterials || []).length,
       sitesOk: `${(t.sites || []).filter((s) => s.ok).length}/${(t.sites || []).length}`,
       nowPlaying: a.track ? `${a.track.title} (${a.track.index}/${a.track.total}, ${a.track.bpm} BPM)` : '--',
+      voiceEngine: a.engineVersion || '1.0',
       speaker: a.host?.speaking ? a.host.displayName : 'Standby',
       urls: { tailnet: TAILNET_URL, local: `${BASE}/studio` },
     };
@@ -86,7 +101,9 @@ try {
     } else {
       console.log(`Zoth VPS Broadcast Studio v${summary.version} — ${summary.pipeline.ffmpeg ? 'ON AIR' : 'STANDBY'} (enc ${summary.pipeline.ffmpegEtime})`);
       console.log(`  Scene:     ${summary.sceneMode.toUpperCase()} (${summary.sceneCycleSec}s cycle) | SSE clients: ${summary.sseClients}`);
-      console.log(`  Audio:     ${summary.nowPlaying} | Mic: ${summary.speaker}`);
+      console.log(`  GPU Art:   ${summary.artMode} (${summary.gpuArtPieces} Quadro P1000 pieces${summary.artFullscreen ? ', CINEMA FULLSCREEN' : ''})`);
+      console.log(`  Ad Engine: ${summary.adsActive} active creatives | ${summary.adImpressions} impressions | ${summary.adBreaks} breaks`);
+      console.log(`  Audio v${summary.voiceEngine}: ${summary.nowPlaying} | Mic: ${summary.speaker}`);
       console.log(`  Fleet:     ${summary.totalRuns} runs | ${summary.prTotal} GitHub PRs | ${summary.uniquePbrPacks} PBR packs | Sites ${summary.sitesOk}`);
       console.log(`  Studio UI: ${TAILNET_URL}`);
     }
@@ -95,6 +112,34 @@ try {
     const cycleSec = args[2] ? Number(args[2]) : undefined;
     const out = await postJson('/api/control/scene', { mode, ...(cycleSec ? { cycleSec } : {}) });
     console.log(JSON.stringify(out));
+  } else if (cmd === 'art') {
+    const mode = args[1] || 'gpu_gallery';
+    const pieceId = args[2] === 'auto' ? null : (args[2] || undefined);
+    const out = await postJson('/api/control/art', { mode, ...(pieceId !== undefined ? { pieceId } : {}) });
+    console.log(JSON.stringify(out));
+  } else if (cmd === 'cinema') {
+    const on = args[1] === 'on' || args[1] === 'true' || args[1] === '1';
+    const body = { fullscreen: on };
+    if (args[2]) body.ditherOverlay = args[2] === 'on' || args[2] === 'dither:on';
+    console.log(JSON.stringify(await postJson('/api/control/art', body)));
+  } else if (cmd === 'ads') {
+    console.log(JSON.stringify(await getJson('/api/ads'), null, 2));
+  } else if (cmd === 'ad-lbar') {
+    const adId = args[1] && args[1] !== 'auto' ? args[1] : undefined;
+    const durationSec = args[2] ? Number(args[2]) : 20;
+    console.log(JSON.stringify(await postJson('/api/control/ad-banner', { adId, durationSec })));
+  } else if (cmd === 'ad-break') {
+    const adId = args[1] && args[1] !== 'auto' ? args[1] : undefined;
+    const fullScreen = args[2] === 'full';
+    const durationSec = args[3] ? Number(args[3]) : 24;
+    const withVoice = args[4] !== 'novoice';
+    console.log(JSON.stringify(await postJson('/api/control/ad-break', { adId, fullScreen, durationSec, withVoice })));
+  } else if (cmd === 'ad-clear') {
+    const [b, br] = await Promise.all([
+      postJson('/api/control/ad-banner', { action: 'clear' }),
+      postJson('/api/control/ad-break', { action: 'clear' }),
+    ]);
+    console.log(JSON.stringify({ ok: true, banner: b, break: br }));
   } else if (cmd === 'macro') {
     const macro = args[1];
     if (!macro) throw new Error('Specify macro: ship_spotlight | pbr_showcase | empire_green | velocity_pulse | return_auto');
@@ -115,9 +160,16 @@ try {
     console.log(JSON.stringify(await postJson('/api/control/alert', { action: 'clear' })));
   } else if (cmd === 'say') {
     const speaker = args[1];
-    const text = args.slice(2).join(' ').trim();
-    if (!speaker || !text) throw new Error('Usage: vps-studio say <1nc0gn30|ghostbyte> "<message>"');
-    console.log(JSON.stringify(await postJson('/api/control/audio', { action: 'say', speaker, text })));
+    const lastArg = args[args.length - 1];
+    const hasStinger = args.length >= 4 && ['ad_stinger', 'breaking_chime'].includes(lastArg);
+    const text = (hasStinger ? args.slice(2, -1) : args.slice(2)).join(' ').trim();
+    if (!speaker || !text) throw new Error('Usage: vps-studio say <1nc0gn30|ghostbyte|announcer> "<message>" [ad_stinger|breaking_chime]');
+    console.log(JSON.stringify(await postJson('/api/control/audio', { action: 'say', speaker, text, ...(hasStinger ? { stinger: lastArg } : {}) })));
+  } else if (cmd === 'voice') {
+    console.log(JSON.stringify(await getJson('/api/voice'), null, 2));
+  } else if (cmd === 'track') {
+    const index = Number(args[1] || 1);
+    console.log(JSON.stringify(await postJson('/api/control/audio', { action: 'track', index })));
   } else if (cmd === 'skip') {
     console.log(JSON.stringify(await postJson('/api/control/audio', { action: 'skip' })));
   } else if (cmd === 'pbr') {

@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * Zoth Sovereign VPS 24/7 Broadcast Suite v9.0 ("Obsidian Cinema v9 + Studio Broadcast Director")
+ * Zoth Sovereign VPS 24/7 Broadcast Suite v10.0 ("GPU Digital Art Lab + Broadcast Ad Engine + Studio Voices v2")
  * - Broadcast HUD (1280x720@30fps): GET /
  * - Studio Broadcast Director Console: GET /studio, GET /control
  * - Real-Time SSE Director Bus: GET /api/events
- * - Health & Telemetry APIs: GET /health, /api/telemetry, /api/audio, /api/playlist, /api/snapshot.png
- * - Control APIs: POST /api/control/{scene,alert,audio,pbr,ticker,ecosystem,reload}
- * - Self-Hosted Broadcast WOFF2 Fonts: GET /fonts/*
+ * - Health & Telemetry APIs: GET /health, /api/telemetry, /api/audio, /api/playlist, /api/art, /api/ads, /api/voice, /api/qr.svg, /api/snapshot.png
+ * - Control APIs: POST /api/control/{scene,alert,audio,pbr,art,ads,ad-banner,ad-break,voice,ticker,ecosystem,presets,rundown,macro,reload}, POST /api/voice/preview
+ * - Self-Hosted Broadcast WOFF2 Fonts & GPU Art Assets: GET /fonts/*, /art-asset/*, /gpu-asset/*
  * Zero external runtime dependencies — Node.js 22 + node:sqlite.
  */
 import http from 'node:http';
@@ -17,6 +17,8 @@ import { execFile } from 'node:child_process';
 import {
   HUD_VERSION,
   GPU_DIR,
+  ART_DIR,
+  AUDIO_PY_BIN,
   PORT,
   HOST,
   STREAM_DISPLAY,
@@ -28,9 +30,13 @@ import {
   TICKER_FILE,
   ECOSYSTEM_FILE,
   PRESETS_FILE,
+  ART_STATE_FILE,
+  VOICE_CFG_FILE,
   SNAPSHOT_FILE,
   VALID_SCENES,
   VALID_ALERT_STYLES,
+  VALID_ART_MODES,
+  VOICE_CATALOG,
   PWA_ICON_SVG,
   PWA_MANIFEST,
   writeJsonAtomic,
@@ -43,13 +49,19 @@ import {
   getMusicPlaylist,
   getBroadcastLogs,
   getChyronPresets,
+  getArtGallery,
+  getArtState,
+  getVoiceConfig,
 } from './lib/telemetry.mjs';
 import { createRundownController } from './lib/rundown.mjs';
+import { createAdController } from './lib/ads.mjs';
 import { HUD_HTML } from './lib/hud-html.mjs';
 import { STUDIO_HTML } from './lib/studio-html.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FONTS_DIR = path.join(__dirname, 'fonts');
+const LOCAL_ART_DIR = path.join(__dirname, 'art-gallery');
+const VOICE_MASTER_PY = path.join(__dirname, 'audio', 'voice_master.py');
 
 let reloadNonce = 0;
 let lastSnapAt = 0;
@@ -106,6 +118,7 @@ function sendJson(res, status, obj) {
 
 export function createStudioServer() {
   const rundown = createRundownController(broadcastEvent);
+  const ads = createAdController(broadcastEvent);
 
   return http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${HOST}:${PORT}`);
@@ -155,7 +168,30 @@ export function createStudioServer() {
     }
 
     if (url.pathname === '/api/telemetry') {
-      return sendJson(res, 200, { ...getLiveTelemetry(reloadNonce), rundown: rundown.getState() });
+      return sendJson(res, 200, {
+        ...getLiveTelemetry(reloadNonce),
+        rundown: rundown.getState(),
+        ads: ads.getState(),
+      });
+    }
+
+    if (url.pathname === '/api/qr.svg') {
+      const text = url.searchParams.get('text') || 'https://nullai.tech';
+      const svg = ads.renderQrSvg(text.slice(0, 100));
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'public, max-age=86400' });
+      return res.end(svg);
+    }
+
+    if (url.pathname === '/api/art') {
+      return sendJson(res, 200, { ok: true, state: getArtState(), gallery: getArtGallery() });
+    }
+
+    if (url.pathname === '/api/ads') {
+      return sendJson(res, 200, { ok: true, ...ads.getState() });
+    }
+
+    if (url.pathname === '/api/voice') {
+      return sendJson(res, 200, { ok: true, config: getVoiceConfig(), catalog: VOICE_CATALOG });
     }
 
     if (url.pathname === '/api/rundown') {
@@ -304,11 +340,20 @@ export function createStudioServer() {
           broadcastEvent({ type: 'audio', action: 'skip' });
           return sendJson(res, 200, { ok: true, ...payload });
         }
+        if (action === 'track') {
+          const index = Math.max(1, Math.min(24, Math.round(Number(body.index || 1))));
+          const payload = { ts: Date.now(), action: 'track', index };
+          writeJsonAtomic(CMD_FILE, payload);
+          broadcastEvent({ type: 'audio', action: 'track', index });
+          return sendJson(res, 200, { ok: true, ...payload });
+        }
         if (action === 'say') {
-          const speaker = body.speaker === 'ghostbyte' ? 'ghostbyte' : '1nc0gn30';
+          const rawSp = String(body.speaker || '1nc0gn30');
+          const speaker = ['1nc0gn30', 'ghostbyte', 'announcer'].includes(rawSp) ? rawSp : '1nc0gn30';
+          const stinger = ['ad_stinger', 'breaking_chime'].includes(body.stinger) ? body.stinger : undefined;
           const text = String(body.text || '').trim().slice(0, 320);
           if (!text) return sendJson(res, 400, { ok: false, error: 'Text required' });
-          const payload = { ts: Date.now(), action: 'say', speaker, text };
+          const payload = { ts: Date.now(), action: 'say', speaker, text, ...(stinger ? { stinger } : {}) };
           writeJsonAtomic(CMD_FILE, payload);
           broadcastEvent({ type: 'audio', action: 'say', speaker });
           return sendJson(res, 200, { ok: true, ...payload });
@@ -323,6 +368,132 @@ export function createStudioServer() {
       reloadNonce++;
       broadcastEvent({ type: 'reload', reloadNonce, hudVersion: HUD_VERSION });
       return sendJson(res, 200, { ok: true, reloadNonce, hudVersion: HUD_VERSION });
+    }
+
+    if (url.pathname === '/api/control/art' && req.method === 'POST') {
+      try {
+        const body = await readBodyJson(req);
+        const cur = getArtState();
+        const mode = body.mode ? String(body.mode).toLowerCase() : cur.mode;
+        if (!VALID_ART_MODES.includes(mode)) {
+          return sendJson(res, 400, { ok: false, error: 'Invalid art mode' });
+        }
+        const next = {
+          mode,
+          pieceId: body.pieceId === undefined ? cur.pieceId : (body.pieceId ? String(body.pieceId).slice(0, 64) : null),
+          fullscreen: body.fullscreen === undefined ? cur.fullscreen : Boolean(body.fullscreen),
+          ditherOverlay: body.ditherOverlay === undefined ? cur.ditherOverlay : Boolean(body.ditherOverlay),
+          rotateSec: body.rotateSec === undefined ? cur.rotateSec : Math.max(8, Math.min(120, Math.round(Number(body.rotateSec) || 18))),
+          ts: Date.now(),
+        };
+        writeJsonAtomic(ART_STATE_FILE, next);
+        broadcastEvent({ type: 'art', ...next });
+        return sendJson(res, 200, { ok: true, state: next });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (url.pathname === '/api/control/ads' && req.method === 'POST') {
+      try {
+        const body = await readBodyJson(req);
+        const act = String(body.action || 'upsert').toLowerCase();
+        if (act === 'reset') return sendJson(res, 200, { ok: true, ...ads.resetDefaults() });
+        if (act === 'config') return sendJson(res, 200, { ok: true, ...ads.updateConfig(body) });
+        if (act === 'toggle') return sendJson(res, 200, { ok: true, ad: ads.toggleAd(body.id, body.active) });
+        if (act === 'delete') { ads.deleteAd(body.id); return sendJson(res, 200, { ok: true }); }
+        if (act === 'impression') { ads.recordImpression(body.id); return sendJson(res, 200, { ok: true }); }
+        return sendJson(res, 200, { ok: true, ad: ads.upsertAd(body) });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (url.pathname === '/api/control/ad-banner' && req.method === 'POST') {
+      try {
+        const body = await readBodyJson(req);
+        const out = ads.triggerBanner(body);
+        return sendJson(res, 200, { ok: true, activeBanner: out });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (url.pathname === '/api/control/ad-break' && req.method === 'POST') {
+      try {
+        const body = await readBodyJson(req);
+        const out = ads.triggerBreak(body);
+        return sendJson(res, 200, { ok: true, activeBreak: out });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (url.pathname === '/api/control/voice' && req.method === 'POST') {
+      try {
+        const body = await readBodyJson(req);
+        const cur = getVoiceConfig();
+        if (body.musicGain !== undefined) cur.musicGain = Math.max(0.05, Math.min(0.95, Number(body.musicGain)));
+        if (body.duckGain !== undefined) cur.duckGain = Math.max(0.04, Math.min(0.50, Number(body.duckGain)));
+        if (body.voiceGain !== undefined) cur.voiceGain = Math.max(0.40, Math.min(1.20, Number(body.voiceGain)));
+        if (body.banterIntervalSec !== undefined) cur.banterIntervalSec = Math.max(14, Math.min(90, Math.round(Number(body.banterIntervalSec))));
+        if (typeof body.stingersEnabled === 'boolean') cur.stingersEnabled = body.stingersEnabled;
+        if (body.personas && typeof body.personas === 'object') {
+          for (const sp of ['1nc0gn30', 'ghostbyte', 'announcer']) {
+            const p = body.personas[sp];
+            if (p && typeof p === 'object') {
+              if (p.voice) cur.personas[sp].voice = String(p.voice).slice(0, 64);
+              if (p.rate) cur.personas[sp].rate = String(p.rate).slice(0, 10);
+              if (p.pitch) cur.personas[sp].pitch = String(p.pitch).slice(0, 10);
+              if (['broadcast_warm', 'cinema_deep', 'crisp_studio', 'natural_clean'].includes(p.dsp)) {
+                cur.personas[sp].dsp = p.dsp;
+              }
+            }
+          }
+        }
+        writeJsonAtomic(VOICE_CFG_FILE, { ...cur, updatedAt: Date.now() });
+        broadcastEvent({ type: 'voice', config: cur });
+        return sendJson(res, 200, { ok: true, config: cur });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (url.pathname === '/api/voice/preview' && req.method === 'POST') {
+      try {
+        const body = await readBodyJson(req);
+        const sp = ['1nc0gn30', 'ghostbyte', 'announcer'].includes(body.speaker) ? body.speaker : '1nc0gn30';
+        const text = String(body.text || '').trim().slice(0, 240);
+        if (!text) return sendJson(res, 400, { ok: false, error: 'Text required for voice preview' });
+        const outWav = `/tmp/zoth-voice-preview-${process.pid}-${Date.now()}.wav`;
+        const args = [
+          VOICE_MASTER_PY,
+          sp,
+          outWav,
+          body.voice ? String(body.voice).slice(0, 64) : '-',
+          body.rate ? String(body.rate).slice(0, 10) : '-',
+          body.pitch ? String(body.pitch).slice(0, 10) : '-',
+          body.dsp ? String(body.dsp).slice(0, 24) : '-',
+        ];
+        return new Promise((resolve) => {
+          const child = execFile(AUDIO_PY_BIN, args, { timeout: 28000 }, (err) => {
+            if (err || !fs.existsSync(outWav)) {
+              try { fs.unlinkSync(outWav); } catch {}
+              sendJson(res, 500, { ok: false, error: 'Voice preview synthesis failed' });
+              return resolve();
+            }
+            const wavBuf = fs.readFileSync(outWav);
+            try { fs.unlinkSync(outWav); } catch {}
+            res.writeHead(200, { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store' });
+            res.end(wavBuf);
+            resolve();
+          });
+          child.stdin.write(text);
+          child.stdin.end();
+        });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
     }
 
     if (url.pathname === '/api/control/rundown' && req.method === 'POST') {
@@ -468,6 +639,19 @@ export function createStudioServer() {
         'Content-Type': 'font/woff2',
         'Cache-Control': 'public, max-age=31536000, immutable',
       });
+      return fs.createReadStream(full).pipe(res);
+    }
+
+    if (url.pathname.startsWith('/art-asset/')) {
+      const rel = decodeURIComponent(url.pathname.slice('/art-asset/'.length)).replace(/\.\./g, '');
+      const baseDir = fs.existsSync(ART_DIR) ? ART_DIR : LOCAL_ART_DIR;
+      const full = path.resolve(baseDir, rel);
+      if (!full.startsWith(path.resolve(baseDir)) || !fs.existsSync(full)) {
+        res.writeHead(404);
+        return res.end('Art asset not found');
+      }
+      const ct = full.endsWith('.webp') ? 'image/webp' : (full.endsWith('.png') ? 'image/png' : 'application/json');
+      res.writeHead(200, { 'Content-Type': ct, 'Cache-Control': 'public, max-age=86400' });
       return fs.createReadStream(full).pipe(res);
     }
 
